@@ -397,7 +397,7 @@ namespace nekomimiStudio.weatherPanel
 
                     temp.text = tmp;
 
-                    render_weather(panel.Find("weather"), parser.getString(file_Daily, 1, "wC"));
+                    render_weather(panel.Find("weather"), parser.getString(file_Daily, day, "wC"));
                 }
             }
         }
