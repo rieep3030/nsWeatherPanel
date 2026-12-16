@@ -1,75 +1,86 @@
 name: Build Release
 
+# main で package.json の version が上がったときに、VPM 用の zip と unitypackage を作って GitHub Release を出す。
+# 同じ version の Release が既にあれば何もしない。
 on:
   workflow_dispatch:
   push:
-    branches: main
+    branches: [main]
+    paths: [package.json]
 
-env:
-  packageName: "studio.nekomimi.weatherpanel"
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.tag.outputs.tag != steps.version.outputs.prop }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
-
-      - name: "get latest tag"
-        id: tag
-        run: echo tag=$(git describe --tags --abbrev=0) >> $GITHUB_OUTPUT
-
-      - name: get version
-        id: version
-        uses: notiz-dev/github-action-json-property@7c8cf5cc36eb85d8d287a8086a39dac59628eb31
-        with:
-          path: "package.json"
-          prop_path: "version"
-
-  build:
-    needs: [check]
-    if: ${{ needs.check.outputs.run == 'true' }}
+  release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: get version
-        id: version
-        uses: notiz-dev/github-action-json-property@7c8cf5cc36eb85d8d287a8086a39dac59628eb31
-        with:
-          path: "package.json"
-          prop_path: "version"
-
-      - name: Set Environment Variables
+      - name: Read package.json
+        id: pkg
         run: |
-          echo "zipFile=${{ env.packageName }}-${{ steps.version.outputs.prop }}".zip >> $GITHUB_ENV
-          echo "unityPackage=${{ env.packageName }}-${{ steps.version.outputs.prop }}.unitypackage" >> $GITHUB_ENV
+          echo "name=$(jq -r .name package.json)" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
 
-      - name: Create Zip
-        uses: thedoctor0/zip-release@09336613be18a8208dfa66bd57efafd9e2685657
+      - name: Check existing release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $VERSION already exists. Skipping."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # パッケージに含めるファイルだけを Packages/<name>/ に取り出す（.github などは含めない）
+      - name: Stage package files
+        if: steps.check.outputs.exists == 'false'
+        env:
+          PKG_NAME: ${{ steps.pkg.outputs.name }}
+        run: |
+          dir="Packages/$PKG_NAME"
+          mkdir -p "$dir"
+          git archive HEAD -- package.json package.json.meta README.md README.md.meta LICENSE.md LICENSE.md.meta \
+            Runtime Runtime.meta Editor Editor.meta | tar -x -C "$dir"
+          find "$dir" -type f | sort
+
+      - name: Create zip
+        if: steps.check.outputs.exists == 'false'
+        env:
+          PKG_NAME: ${{ steps.pkg.outputs.name }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          (cd "Packages/$PKG_NAME" && zip -r -X "$GITHUB_WORKSPACE/$PKG_NAME-$VERSION.zip" .)
+          find "Packages/$PKG_NAME/" -name '*.meta' > metaList
+
+      - name: Create unitypackage
+        if: steps.check.outputs.exists == 'false'
+        uses: pCYSl5EDgo/create-unitypackage@v1.2.3
         with:
-          type: "zip"
-          directory: "."
-          filename: "${{ env.zipFile }}"
-
-      - run: find . -name \*.meta >> metaList
-
-      - name: Create UnityPackage
-        uses: pCYSl5EDgo/create-unitypackage@cfcd3cf0391a5ef1306342794866a9897c32af0b
-        with:
-          package-path: ${{ env.unityPackage }}
+          package-path: ${{ steps.pkg.outputs.name }}-${{ steps.pkg.outputs.version }}.unitypackage
           include-files: metaList
 
-      - name: Make Release
-        uses: softprops/action-gh-release@1e07f4398721186383de40550babbdf2b84acfc5
-        with:
-          tag_name: ${{ steps.version.outputs.prop }}
-          files: |
-            ${{ env.zipFile }}
-            ${{ env.unityPackage }}
-            ./package.json
+      - name: Create release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKG_NAME: ${{ steps.pkg.outputs.name }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          gh release create "$VERSION" \
+            "$PKG_NAME-$VERSION.zip" \
+            "$PKG_NAME-$VERSION.unitypackage" \
+            "Packages/$PKG_NAME/package.json" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$VERSION" \
+            --generate-notes
