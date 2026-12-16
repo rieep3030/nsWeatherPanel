@@ -1,99 +1,97 @@
 name: Build Repo Listing
 
+# GitHub Release の一覧から VPM のパッケージ一覧 (index.json) を作り、このリポジトリの GitHub Pages に公開する。
+# VCC / ALCOM には https://<owner>.github.io/<repository>/index.json を追加する。
 on:
   workflow_dispatch:
   workflow_run:
     workflows: [Build Release]
-    types:
-      - completed
+    types: [completed]
   release:
-    types: [published, created, edited, unpublished, deleted, released]
+    types: [published, edited, unpublished, deleted]
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
+  pages: write
   id-token: write
 
-# Allow one concurrent deployment
 concurrency:
-  group: "repo"
-  cancel-in-progress: true
-
-env:
-  vpmRepository: https://vpm.nekomimi.studio/index.json
-  pathToCi: ci
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build-listing:
-    name: build-listing
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3 # check out this repo
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v5
 
-      - name: m-hayabusa/vpm-repo
-        uses: actions/checkout@v3
-        with:
-          repository: m-hayabusa/vpm-repo
-          path: ${{env.pathToCi}}/vpm-repo
-          clean: false
-
-      - uses: actions/setup-node@v3
-        with:
-          node-version: 16
-
-      - name: Merge Package Version Listing
-        run: >
-          node -e '
-            const fs = require("fs");
-
-            const package = JSON.parse(fs.readFileSync("./package.json"));
-            const basepkg = JSON.parse(fs.readFileSync("${{env.pathToCi}}/vpm-repo/index.json"));
-
-            package.url = "https://github.com/${{ github.repository }}/releases/download/" + package.version + "/" + package.name + "-" + package.version + ".zip?";
-
-            if (basepkg.packages[package.name] === undefined) basepkg.packages[package.name] = {};
-            if (basepkg.packages[package.name].versions === undefined) basepkg.packages[package.name].versions = {};
-            basepkg.packages[package.name].versions[package.version] = package;
-
-            fs.writeFileSync("${{env.pathToCi}}/vpm-repo/index.json", JSON.stringify(basepkg, undefined, "    "));
-          '
-
-      - name: Get version and name
-        run: >
-          node -e '
-            const fs = require("fs");
-            const package = JSON.parse(fs.readFileSync("./package.json"));
-            console.log("package_version=" + package.version);
-            console.log("package_displayName=" + package.displayName);
-          ' >> $GITHUB_ENV
-
-      - name: Create installer
-        run: >
-          mkdir ${{env.pathToCi}}/vpmPackage;
-          wget https://github.com/anatawa12/VPMPackageAutoInstaller/releases/latest/download/creator.mjs -O ${{env.pathToCi}}/vpmPackage/creator.mjs;
-          node -e '
-            const fs = require("fs");
-            const package = JSON.parse(fs.readFileSync("./package.json"));
-            const config = {};
-            config.vpmRepositories = ["${{env.vpmRepository}}"];
-            config.vpmDependencies = package.vpmDependencies;
-            if (config.vpmDependencies == undefined) config.vpmDependencies = {};
-            config.vpmDependencies[package.name] = package.version;
-            fs.writeFileSync("${{env.pathToCi}}/vpmPackage/config.json", JSON.stringify(config));
-          ';
-          node ${{env.pathToCi}}/vpmPackage/creator.mjs ${{env.pathToCi}}/vpmPackage/config.json "${{env.pathToCi}}/vpm-repo/installer/${{env.package_displayName}}-installer.unitypackage";
-
-      - name: Pushes to another repository
-        uses: cpina/github-action-push-to-another-repository@main
+      - name: Build listing
         env:
-          SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
+          mkdir -p site
+          python3 - <<'PY'
+          import hashlib, json, os, urllib.request
+
+          base_url = os.environ["BASE_URL"].rstrip("/")
+          owner = os.environ["OWNER"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          releases = json.load(open("releases.json", encoding="utf-8"))
+
+          def get(url):
+              with urllib.request.urlopen(url, timeout=60) as r:
+                  return r.read()
+
+          packages = {}
+          for rel in releases:
+              if rel["draft"] or rel["prerelease"]:
+                  continue
+              assets = {a["name"]: a["browser_download_url"] for a in rel["assets"]}
+              if "package.json" not in assets:
+                  print(f"skip {rel['tag_name']}: no package.json")
+                  continue
+              manifest = json.loads(get(assets["package.json"]).decode("utf-8-sig"))
+              zip_name = f"{manifest['name']}-{manifest['version']}.zip"
+              if zip_name not in assets:
+                  print(f"skip {rel['tag_name']}: no {zip_name}")
+                  continue
+              manifest["url"] = assets[zip_name]
+              manifest["zipSHA256"] = hashlib.sha256(get(assets[zip_name])).hexdigest()
+              versions = packages.setdefault(manifest["name"], {"versions": {}})["versions"]
+              versions[manifest["version"]] = manifest
+              print(f"added {manifest['name']} {manifest['version']}")
+
+          listing = {
+              "name": f"{owner} VPM packages",
+              "id": f"io.github.{owner.lower()}.{repo.split('/')[1].lower()}",
+              "url": f"{base_url}/index.json",
+              "author": owner,
+              "packages": packages,
+          }
+          with open("site/index.json", "w", encoding="utf-8") as f:
+              json.dump(listing, f, ensure_ascii=False, indent=2)
+          with open("site/index.html", "w", encoding="utf-8") as f:
+              f.write(
+                  "<!DOCTYPE html><html lang=\"ja\"><meta charset=\"utf-8\"><title>VPM listing</title>"
+                  f"<p>VCC / ALCOM にこの URL を追加してください: <code>{base_url}/index.json</code></p></html>\n"
+              )
+          PY
+          cat site/index.json
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
         with:
-          source-directory: ${{env.pathToCi}}/vpm-repo
-          destination-github-username: "m-hayabusa"
-          destination-repository-name: "vpm-repo"
-          user-email: actions@mewl.me
-          target-branch: main
-          commit-message: ${{env.package_displayName}} v${{env.package_version}}
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
