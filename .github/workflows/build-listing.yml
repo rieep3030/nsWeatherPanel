@@ -2,13 +2,16 @@ name: Build Repo Listing
 
 # GitHub Release の一覧から VPM のパッケージ一覧 (index.json) を作り、このリポジトリの GitHub Pages に公開する。
 # VCC / ALCOM には https://<owner>.github.io/<repository>/index.json を追加する。
+# release イベントはタグ上で実行され、github-pages 環境の保護ルールで公開が拒否されるため使わない。
+# Release を手作業で編集・削除したときは、このワークフローを main で手動実行する。
 on:
   workflow_dispatch:
   workflow_run:
     workflows: [Build Release]
     types: [completed]
-  release:
-    types: [published, edited, unpublished, deleted]
+  push:
+    branches: [main]
+    paths: [.github/workflows/build-listing.yml]
 
 permissions:
   contents: read
