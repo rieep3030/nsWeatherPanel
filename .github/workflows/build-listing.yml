@@ -40,7 +40,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
           mkdir -p site
           python3 - <<'PY'
-          import hashlib, json, os, urllib.request
+          import hashlib, html, json, os, urllib.parse, urllib.request
 
           base_url = os.environ["BASE_URL"].rstrip("/")
           owner = os.environ["OWNER"]
@@ -79,11 +79,39 @@ jobs:
           }
           with open("site/index.json", "w", encoding="utf-8") as f:
               json.dump(listing, f, ensure_ascii=False, indent=2)
+          # 追加ボタンは vcc://vpm/addRepo?url=<URL エンコードした一覧 URL>（vrchat-community/template-package と同じ形式）
+          listing_url = listing["url"]
+          add_link = "vcc://vpm/addRepo?url=" + urllib.parse.quote(listing_url, safe="")
+          title = html.escape(listing["name"])
+          add_link_h = html.escape(add_link)
+          listing_url_h = html.escape(listing_url)
+          repo_url_h = html.escape("https://github.com/" + repo)
+          rows = "".join(
+              "<li>" + html.escape(v["displayName"]) + " <code>" + html.escape(name) + "</code> " + html.escape(ver) + "</li>"
+              for name, pkg in packages.items() for ver, v in pkg["versions"].items()
+          )
           with open("site/index.html", "w", encoding="utf-8") as f:
-              f.write(
-                  "<!DOCTYPE html><html lang=\"ja\"><meta charset=\"utf-8\"><title>VPM listing</title>"
-                  f"<p>VCC / ALCOM にこの URL を追加してください: <code>{base_url}/index.json</code></p></html>\n"
-              )
+              f.write(f"""<!DOCTYPE html>
+          <html lang="ja">
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>{title}</title>
+          <style>
+          body {{ font-family: sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; }}
+          a.button {{ display: inline-block; padding: .6rem 1.2rem; background: #0b6bcb; color: #fff; border-radius: .4rem; text-decoration: none; font-weight: bold; }}
+          code {{ background: #eee; padding: .1rem .3rem; word-break: break-all; }}
+          </style></head>
+          <body>
+          <h1>{title}</h1>
+          <p><a class="button" href="{add_link_h}">VCC / ALCOM に追加</a></p>
+          <p>ボタンで開けない場合は、VCC の Settings → Packages → Add Repository（ALCOM はリポジトリの追加画面）に次の URL を入力してください。</p>
+          <p><code>{listing_url_h}</code></p>
+          <p>ALCOM の Windows / Linux 版では、設定で URL スキーム（vcc://）の受け付けを有効にするとボタンが使えます。</p>
+          <h2>パッケージ</h2>
+          <ul>{rows}</ul>
+          <p><a href="{repo_url_h}">{repo_url_h}</a></p>
+          </body>
+          </html>
+          """)
           PY
           cat site/index.json
 

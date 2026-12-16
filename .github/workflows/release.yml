@@ -76,6 +76,11 @@ jobs:
           PKG_NAME: ${{ steps.pkg.outputs.name }}
           VERSION: ${{ steps.pkg.outputs.version }}
         run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          page="https://$owner.github.io/${GITHUB_REPOSITORY#*/}/"
+          notes="## VCC / ALCOM への追加
+          [こちらのページ]($page) の「VCC / ALCOM に追加」ボタンから追加できます。
+          手動で追加する場合の URL: \`${page}index.json\`"
           gh release create "$VERSION" \
             "$PKG_NAME-$VERSION.zip" \
             "$PKG_NAME-$VERSION.unitypackage" \
@@ -83,4 +88,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "$VERSION" \
+            --notes "$notes" \
             --generate-notes
