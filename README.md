@@ -5,3 +5,6 @@
 
 サーバー側のソースは:
 https://github.com/m-hayabusa/send_text_to_vrc_example (これと完全に一致したものではない場合があります)
+
+---
+_forked by https://github.com/m-hayabusa/nsWeatherPanel
