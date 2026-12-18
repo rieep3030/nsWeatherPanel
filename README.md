@@ -7,4 +7,5 @@
 https://github.com/m-hayabusa/send_text_to_vrc_example (これと完全に一致したものではない場合があります)
 
 ---
-_forked by [m-hayabusa/nsWeatherPanel](https://github.com/m-hayabusa/nsWeatherPanel)_
+_forked by [m-hayabusa/nsWeatherPanel](https://github.com/m-hayabusa/nsWeatherPanel) <3_
+_Created by ClaudeCode&Codex <3_
